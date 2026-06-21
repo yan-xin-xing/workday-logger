@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw
 
 from collector import ActivityCollector
 from database import ActivityDB
-from report import ReportGenerator
+from report import DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_MODEL, ReportGenerator, get_ollama_models
 
 
 # ====== 配置 ======
@@ -38,8 +38,12 @@ def load_config():
             return json.load(f)
     return {
         "capture_interval": 60,
+        "provider": "ollama",
         "api_key": "",
         "base_url": "",
+        "openai_model": DEFAULT_OPENAI_MODEL,
+        "ollama_url": DEFAULT_OLLAMA_URL,
+        "ollama_model": "",
         "auto_start": True
     }
 
@@ -75,24 +79,51 @@ class SettingsWindow:
         
         self.window = tk.Toplevel(self.app.root)
         self.window.title(f"{APP_NAME} - 设置")
-        self.window.geometry("480x380")
+        self.window.geometry("520x620")
         self.window.resizable(False, False)
         self.window.protocol("WM_DELETE_WINDOW", self._on_close)
         
         config = self.app.config
         
-        # API Key
-        ttk.Label(self.window, text="OpenAI API Key:").pack(anchor="w", padx=20, pady=(15, 0))
+        # 生成引擎
+        ttk.Label(self.window, text="日报生成引擎:").pack(anchor="w", padx=20, pady=(15, 0))
+        self.provider_var = tk.StringVar(value=config.get("provider", "ollama"))
+        provider_combo = ttk.Combobox(
+            self.window,
+            textvariable=self.provider_var,
+            values=["ollama", "openai"],
+            state="readonly",
+            width=20,
+        )
+        provider_combo.pack(anchor="w", padx=20, pady=(5, 0))
+        ttk.Label(self.window, text="推荐使用 ollama，本地模型不上传工作记录", foreground="gray").pack(anchor="w", padx=20)
+
+        # Ollama
+        ttk.Label(self.window, text="Ollama 地址:").pack(anchor="w", padx=20, pady=(10, 0))
+        self.ollama_url_var = tk.StringVar(value=config.get("ollama_url", DEFAULT_OLLAMA_URL))
+        ttk.Entry(self.window, textvariable=self.ollama_url_var, width=50).pack(fill="x", padx=20, pady=(5, 0))
+
+        ollama_model_frame = ttk.Frame(self.window)
+        ollama_model_frame.pack(fill="x", padx=20, pady=(10, 0))
+        ttk.Label(ollama_model_frame, text="Ollama 模型:").pack(side="left")
+        ttk.Button(ollama_model_frame, text="刷新模型", command=self._refresh_ollama_models).pack(side="right")
+        self.ollama_model_var = tk.StringVar(value=config.get("ollama_model", ""))
+        self.ollama_model_combo = ttk.Combobox(self.window, textvariable=self.ollama_model_var, values=[], width=50)
+        self.ollama_model_combo.pack(fill="x", padx=20, pady=(5, 0))
+
+        # OpenAI
+        ttk.Label(self.window, text="OpenAI API Key:").pack(anchor="w", padx=20, pady=(10, 0))
         self.api_key_var = tk.StringVar(value=config.get("api_key", ""))
         api_entry = ttk.Entry(self.window, textvariable=self.api_key_var, width=50, show="*")
         api_entry.pack(fill="x", padx=20, pady=(5, 0))
         
-        # Base URL
         ttk.Label(self.window, text="API Base URL (可选):").pack(anchor="w", padx=20, pady=(10, 0))
         self.base_url_var = tk.StringVar(value=config.get("base_url", ""))
         base_entry = ttk.Entry(self.window, textvariable=self.base_url_var, width=50)
         base_entry.pack(fill="x", padx=20, pady=(5, 0))
-        ttk.Label(self.window, text="留空使用默认 OpenAI 地址；可使用代理或兼容 API", foreground="gray").pack(anchor="w", padx=20)
+        self.openai_model_var = tk.StringVar(value=config.get("openai_model", DEFAULT_OPENAI_MODEL))
+        ttk.Label(self.window, text="OpenAI 模型:").pack(anchor="w", padx=20, pady=(10, 0))
+        ttk.Entry(self.window, textvariable=self.openai_model_var, width=50).pack(fill="x", padx=20, pady=(5, 0))
         
         # 采集间隔
         ttk.Label(self.window, text="采集间隔 (秒):").pack(anchor="w", padx=20, pady=(15, 0))
@@ -113,10 +144,39 @@ class SettingsWindow:
         btn_frame.pack(pady=20)
         ttk.Button(btn_frame, text="保存", command=self._save).pack(side="left", padx=5)
         ttk.Button(btn_frame, text="取消", command=self._on_close).pack(side="left", padx=5)
+        self._refresh_ollama_models(silent=True)
+
+    def _refresh_ollama_models(self, silent: bool = False):
+        current_model = self.ollama_model_var.get()
+        ollama_url = self.ollama_url_var.get().strip() or DEFAULT_OLLAMA_URL
+
+        def _load_models():
+            try:
+                models = get_ollama_models(ollama_url)
+                self.window.after(0, lambda: self._update_ollama_models(models, current_model, silent))
+            except Exception as e:
+                if not silent:
+                    error_message = str(e)
+                    self.window.after(0, lambda: messagebox.showwarning("Ollama", f"读取模型失败：{error_message}"))
+
+        threading.Thread(target=_load_models, daemon=True).start()
+
+    def _update_ollama_models(self, models: list[str], current_model: str, silent: bool):
+        self.ollama_model_combo["values"] = models
+        if current_model:
+            self.ollama_model_var.set(current_model)
+        elif models:
+            self.ollama_model_var.set(models[0])
+        elif not silent:
+            messagebox.showinfo("Ollama", "没有找到已安装模型，请先运行：ollama pull 模型名")
     
     def _save(self):
-        self.app.config["api_key"] = self.api_key_var.get()
-        self.app.config["base_url"] = self.base_url_var.get()
+        self.app.config["provider"] = self.provider_var.get()
+        self.app.config["api_key"] = self.api_key_var.get().strip()
+        self.app.config["base_url"] = self.base_url_var.get().strip()
+        self.app.config["openai_model"] = self.openai_model_var.get().strip() or DEFAULT_OPENAI_MODEL
+        self.app.config["ollama_url"] = self.ollama_url_var.get().strip() or DEFAULT_OLLAMA_URL
+        self.app.config["ollama_model"] = self.ollama_model_var.get().strip()
         self.app.config["capture_interval"] = self.interval_var.get()
         self.app.config["auto_start"] = self.auto_start_var.get()
         save_config(self.app.config)
@@ -205,6 +265,10 @@ class ReportWindow:
                 gen = ReportGenerator(
                     api_key=self.app.config.get("api_key"),
                     base_url=self.app.config.get("base_url"),
+                    provider=self.app.config.get("provider", "ollama"),
+                    openai_model=self.app.config.get("openai_model", DEFAULT_OPENAI_MODEL),
+                    ollama_url=self.app.config.get("ollama_url", DEFAULT_OLLAMA_URL),
+                    ollama_model=self.app.config.get("ollama_model", ""),
                     timeout=20.0,
                 )
                 report = gen.generate_daily_report(summary)

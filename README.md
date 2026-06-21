@@ -7,6 +7,7 @@ WorkDayLogger 是一个 Windows 桌面小工具，用于后台记录工作活动
 - 后台定时截图
 - 记录当前活动窗口标题和应用名
 - 本地 SQLite 存储活动数据
+- 支持 Ollama 本地模型生成日报
 - 支持 OpenAI API 生成日报
 - 支持无 API Key 的本地统计摘要
 - 提供主窗口和系统托盘入口
@@ -45,6 +46,28 @@ dist/WorkDayLogger.exe
 ```
 
 包括截图、SQLite 数据库和配置文件。默认不会提交到 Git 仓库。
+
+## Ollama 本地模型
+
+推荐使用 Ollama，本地生成日报，不上传工作记录。
+
+1. 安装并启动 Ollama
+2. 拉取一个模型，例如：
+
+```powershell
+ollama pull qwen2.5:7b
+```
+
+3. 打开应用设置
+4. 选择生成引擎 `ollama`
+5. 点击“刷新模型”
+6. 选择模型后保存
+
+默认 Ollama 地址：
+
+```text
+http://127.0.0.1:11434
+```
 
 ## OpenAI 配置
 

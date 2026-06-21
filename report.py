@@ -3,11 +3,15 @@ AI 日报生成模块 - 调用 OpenAI API 生成工作日报
 """
 import os
 import json
+import urllib.error
+import urllib.request
 from typing import Optional
 from openai import OpenAI, APIConnectionError, APIStatusError, APITimeoutError
 
 
 DEFAULT_API_TIMEOUT = 20.0
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 
 DAILY_REPORT_PROMPT = """你是一个专业的工作日报生成助手。请根据以下用户一天的工作活动记录，生成一份结构清晰、专业的工作日报。
@@ -42,10 +46,18 @@ class ReportGenerator:
         self,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
+        provider: str = "openai",
+        openai_model: str = DEFAULT_OPENAI_MODEL,
+        ollama_url: str = DEFAULT_OLLAMA_URL,
+        ollama_model: str = "",
         timeout: float = DEFAULT_API_TIMEOUT,
     ):
+        self.provider = (provider or "openai").lower()
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         self.base_url = base_url or os.environ.get("OPENAI_BASE_URL")
+        self.openai_model = openai_model or DEFAULT_OPENAI_MODEL
+        self.ollama_url = (ollama_url or DEFAULT_OLLAMA_URL).rstrip("/")
+        self.ollama_model = ollama_model
         self.timeout = timeout
         self.client = None
         
@@ -58,6 +70,9 @@ class ReportGenerator:
     
     def generate_daily_report(self, activity_summary: dict) -> str:
         """基于活动摘要生成日报"""
+        if self.provider == "ollama":
+            return self._generate_daily_report_with_ollama(activity_summary)
+
         if not self.api_key:
             return self._generate_fallback_report(activity_summary)
         
@@ -66,7 +81,7 @@ class ReportGenerator:
         
         try:
             response = self.client.chat.completions.create(
-                model="gpt-4o-mini",
+                model=self.openai_model,
                 messages=[
                     {"role": "system", "content": "你是一个专业的工作日报生成助手。"},
                     {"role": "user", "content": DAILY_REPORT_PROMPT.format(activity_data=activity_text)}
@@ -88,6 +103,50 @@ class ReportGenerator:
         except Exception as e:
             print(f"[AI Error] {e}")
             return self._generate_fallback_report(activity_summary, f"AI 生成失败，已自动切换为本地统计摘要。原因：{e}")
+
+    def _generate_daily_report_with_ollama(self, activity_summary: dict) -> str:
+        """基于 Ollama 本地模型生成日报"""
+        if not self.ollama_model:
+            return self._generate_fallback_report(activity_summary, "未选择 Ollama 模型，已自动切换为本地统计摘要。")
+
+        activity_text = self._format_activity_for_prompt(activity_summary)
+        prompt = DAILY_REPORT_PROMPT.format(activity_data=activity_text)
+        try:
+            return self._ollama_chat(
+                [
+                    {"role": "system", "content": "你是一个专业的工作日报生成助手。"},
+                    {"role": "user", "content": prompt},
+                ]
+            )
+        except TimeoutError:
+            return self._generate_fallback_report(activity_summary, "Ollama 本地模型响应超时，已自动切换为本地统计摘要。")
+        except Exception as e:
+            return self._generate_fallback_report(activity_summary, f"Ollama 生成失败，已自动切换为本地统计摘要。原因：{e}")
+
+    def _ollama_chat(self, messages: list[dict]) -> str:
+        payload = {
+            "model": self.ollama_model,
+            "messages": messages,
+            "stream": False,
+        }
+        data = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request(
+            f"{self.ollama_url}/api/chat",
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"无法连接 Ollama：{e.reason}") from e
+
+        message = body.get("message", {})
+        content = message.get("content", "").strip()
+        if not content:
+            raise RuntimeError("Ollama 没有返回正文，请检查模型是否可用。")
+        return content
     
     def _format_activity_for_prompt(self, summary: dict) -> str:
         """将活动摘要格式化为适合prompt的文本"""
@@ -148,6 +207,23 @@ class ReportGenerator:
     
     def generate_weekly_report(self, daily_summaries: list) -> str:
         """生成周报"""
+        if self.provider == "ollama":
+            if not self.ollama_model:
+                return "需要先选择 Ollama 模型以生成周报。"
+            week_text = "\n\n".join([
+                f"=== {d['date']} ===\n{d['report'][:500]}"
+                for d in daily_summaries
+            ])
+            try:
+                return self._ollama_chat(
+                    [
+                        {"role": "system", "content": "你是周报生成助手，请根据每日日报生成一份简练的周报。"},
+                        {"role": "user", "content": f"请根据以下日报内容生成一份周报：\n\n{week_text}"},
+                    ]
+                )
+            except Exception as e:
+                return f"周报生成失败: {e}"
+
         if not self.api_key:
             return "需要配置 OpenAI API Key 以生成周报。"
         
@@ -158,7 +234,7 @@ class ReportGenerator:
         
         try:
             response = self.client.chat.completions.create(
-                model="gpt-4o-mini",
+                model=self.openai_model,
                 messages=[
                     {"role": "system", "content": "你是周报生成助手，请根据每日日报生成一份简练的周报。"},
                     {"role": "user", "content": f"请根据以下日报内容生成一份周报：\n\n{week_text}"}
@@ -170,6 +246,19 @@ class ReportGenerator:
             return response.choices[0].message.content
         except Exception as e:
             return f"周报生成失败: {e}"
+
+
+def get_ollama_models(ollama_url: str = DEFAULT_OLLAMA_URL, timeout: float = 5.0) -> list[str]:
+    """读取本机 Ollama 已安装模型列表"""
+    url = (ollama_url or DEFAULT_OLLAMA_URL).rstrip("/")
+    request = urllib.request.Request(f"{url}/api/tags", method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"无法连接 Ollama：{e.reason}") from e
+
+    return sorted(model.get("name", "") for model in body.get("models", []) if model.get("name"))
 
 
 if __name__ == "__main__":
