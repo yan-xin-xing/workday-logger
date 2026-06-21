@@ -161,7 +161,8 @@ class ReportWindow:
         date_entry.pack(side="left", padx=5)
         
         ttk.Button(top_frame, text="查看", command=self._load_report).pack(side="left", padx=5)
-        ttk.Button(top_frame, text="生成今日日报", command=self._generate_today).pack(side="left", padx=5)
+        self.generate_button = ttk.Button(top_frame, text="生成今日日报", command=self._generate_today)
+        self.generate_button.pack(side="left", padx=5)
         
         stats = self.app.db.get_stats()
         ttk.Label(top_frame, text=f"共 {stats['total_days']} 天 | {stats['total_activities']} 条记录", foreground="gray").pack(side="right")
@@ -194,27 +195,33 @@ class ReportWindow:
     def _generate_today(self):
         target_date = self.date_var.get()
         self.text_area.delete("1.0", tk.END)
-        self.text_area.insert("1.0", "⏳ 正在生成日报，请稍候...\n")
+        self.text_area.insert("1.0", "⏳ 正在生成日报，请稍候...\n\n如果 AI 服务网络较慢，最多等待约 20 秒，之后会自动生成本地统计摘要。")
+        self.generate_button.config(state="disabled")
         self.window.update()
         
         def _do_generate():
-            summary = self.app.db.get_activity_summary(target_date)
-            gen = ReportGenerator(
-                api_key=self.app.config.get("api_key"),
-                base_url=self.app.config.get("base_url")
-            )
-            report = gen.generate_daily_report(summary)
-            
-            self.app.db.save_daily_report(target_date, report)
-            
-            # 回主线程更新
-            self.window.after(0, lambda: self._update_report(report))
+            try:
+                summary = self.app.db.get_activity_summary(target_date)
+                gen = ReportGenerator(
+                    api_key=self.app.config.get("api_key"),
+                    base_url=self.app.config.get("base_url"),
+                    timeout=20.0,
+                )
+                report = gen.generate_daily_report(summary)
+                
+                self.app.db.save_daily_report(target_date, report)
+                
+                # 回主线程更新
+                self.window.after(0, lambda: self._update_report(report))
+            except Exception as e:
+                self.window.after(0, lambda: self._update_report(f"❌ 日报生成失败：{e}"))
         
         threading.Thread(target=_do_generate, daemon=True).start()
     
     def _update_report(self, report):
         self.text_area.delete("1.0", tk.END)
         self.text_area.insert("1.0", report)
+        self.generate_button.config(state="normal")
 
 
 # ====== 主应用 ======

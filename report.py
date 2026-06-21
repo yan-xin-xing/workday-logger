@@ -4,7 +4,10 @@ AI 日报生成模块 - 调用 OpenAI API 生成工作日报
 import os
 import json
 from typing import Optional
-from openai import OpenAI
+from openai import OpenAI, APIConnectionError, APIStatusError, APITimeoutError
+
+
+DEFAULT_API_TIMEOUT = 20.0
 
 
 DAILY_REPORT_PROMPT = """你是一个专业的工作日报生成助手。请根据以下用户一天的工作活动记录，生成一份结构清晰、专业的工作日报。
@@ -35,15 +38,23 @@ DAILY_REPORT_PROMPT = """你是一个专业的工作日报生成助手。请根�
 class ReportGenerator:
     """日报生成器"""
     
-    def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None):
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        timeout: float = DEFAULT_API_TIMEOUT,
+    ):
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         self.base_url = base_url or os.environ.get("OPENAI_BASE_URL")
+        self.timeout = timeout
+        self.client = None
         
-        kwargs = {"api_key": self.api_key}
-        if self.base_url:
-            kwargs["base_url"] = self.base_url
-        
-        self.client = OpenAI(**kwargs)
+        if self.api_key:
+            kwargs = {"api_key": self.api_key, "timeout": self.timeout, "max_retries": 1}
+            if self.base_url:
+                kwargs["base_url"] = self.base_url
+            
+            self.client = OpenAI(**kwargs)
     
     def generate_daily_report(self, activity_summary: dict) -> str:
         """基于活动摘要生成日报"""
@@ -61,12 +72,22 @@ class ReportGenerator:
                     {"role": "user", "content": DAILY_REPORT_PROMPT.format(activity_data=activity_text)}
                 ],
                 temperature=0.7,
-                max_tokens=1500
+                max_tokens=1500,
+                timeout=self.timeout,
             )
             return response.choices[0].message.content
+        except APITimeoutError:
+            return self._generate_fallback_report(activity_summary, "AI 请求超时，已自动切换为本地统计摘要。")
+        except APIConnectionError as e:
+            return self._generate_fallback_report(activity_summary, f"无法连接 AI 服务，已自动切换为本地统计摘要。原因：{e}")
+        except APIStatusError as e:
+            return self._generate_fallback_report(
+                activity_summary,
+                f"AI 服务返回错误 {e.status_code}，已自动切换为本地统计摘要。原因：{e.message}",
+            )
         except Exception as e:
             print(f"[AI Error] {e}")
-            return self._generate_fallback_report(activity_summary)
+            return self._generate_fallback_report(activity_summary, f"AI 生成失败，已自动切换为本地统计摘要。原因：{e}")
     
     def _format_activity_for_prompt(self, summary: dict) -> str:
         """将活动摘要格式化为适合prompt的文本"""
@@ -91,7 +112,7 @@ class ReportGenerator:
         
         return "\n".join(lines)
     
-    def _generate_fallback_report(self, summary: dict) -> str:
+    def _generate_fallback_report(self, summary: dict, reason: Optional[str] = None) -> str:
         """无API时的本地统计报告"""
         lines = ["**今日工作总结**"]
         
@@ -116,7 +137,12 @@ class ReportGenerator:
             lines.append(f"活跃时段: {', '.join(sorted(active_hours))}")
         
         lines.append("")
-        lines.append("> ⚠️ 未配置 OpenAI API Key，以上为本地统计摘要。配置 API Key 后可获得 AI 生成的详细日报。")
+        if reason:
+            lines.append(f"> ⚠️ {reason}")
+        elif not self.api_key:
+            lines.append("> ⚠️ 未配置 OpenAI API Key，以上为本地统计摘要。配置 API Key 后可获得 AI 生成的详细日报。")
+        else:
+            lines.append("> ⚠️ AI 生成不可用，以上为本地统计摘要。")
         
         return "\n".join(lines)
     
@@ -138,7 +164,8 @@ class ReportGenerator:
                     {"role": "user", "content": f"请根据以下日报内容生成一份周报：\n\n{week_text}"}
                 ],
                 temperature=0.7,
-                max_tokens=2000
+                max_tokens=2000,
+                timeout=self.timeout,
             )
             return response.choices[0].message.content
         except Exception as e:
