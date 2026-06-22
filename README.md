@@ -2,6 +2,12 @@
 
 WorkDayLogger 是一个 Windows 桌面小工具，用于后台记录工作活动，并在下班时生成工作日报。
 
+现在支持使用 **Ollama 本地模型**生成总结，工作记录不会上传到云端，更适合日常办公和隐私敏感场景。
+
+## 效果图
+
+![Ollama 本地模型生成日报效果](assets/ollama-report-demo.png)
+
 ## 功能
 
 - 后台定时截图
@@ -9,7 +15,7 @@ WorkDayLogger 是一个 Windows 桌面小工具，用于后台记录工作活动
 - 本地 SQLite 存储活动数据
 - 支持 Ollama 本地模型生成日报
 - 支持 OpenAI API 生成日报
-- 支持无 API Key 的本地统计摘要
+- 支持无模型/无 API Key 时的本地统计摘要
 - 提供主窗口和系统托盘入口
 
 ## 快速运行
@@ -25,17 +31,33 @@ python main.py
 run.bat
 ```
 
-## 打包 EXE
+## Ollama 本地模型
+
+推荐使用 Ollama，本地生成日报，不上传工作记录。
+
+1. 安装并启动 Ollama。
+2. 拉取一个模型，例如：
 
 ```powershell
-pyinstaller --clean --noconfirm WorkDayLogger.spec
+ollama pull qwen2.5:7b
 ```
 
-打包后的文件会输出到：
+3. 打开 WorkDayLogger 设置。
+4. 日报生成引擎选择 `ollama`。
+5. Ollama 地址保持默认：`http://127.0.0.1:11434`。
+6. 点击“刷新模型”。
+7. 选择模型后保存。
+8. 点击“生成今日日报”。
 
-```text
-dist/WorkDayLogger.exe
-```
+如果 Ollama 没有启动、模型未选择或请求超时，程序会自动回退为本地统计摘要，不会卡死。
+
+## OpenAI 配置
+
+如果你想使用 OpenAI，也可以在设置里将日报生成引擎切换为 `openai`，然后填写：
+
+- OpenAI API Key
+- API Base URL，可选
+- OpenAI 模型名，默认 `gpt-4o-mini`
 
 ## 数据位置
 
@@ -47,30 +69,14 @@ dist/WorkDayLogger.exe
 
 包括截图、SQLite 数据库和配置文件。默认不会提交到 Git 仓库。
 
-## Ollama 本地模型
-
-推荐使用 Ollama，本地生成日报，不上传工作记录。
-
-1. 安装并启动 Ollama
-2. 拉取一个模型，例如：
+## 打包 EXE
 
 ```powershell
-ollama pull qwen2.5:7b
+pyinstaller --clean --noconfirm WorkDayLogger.spec
 ```
 
-3. 打开应用设置
-4. 选择生成引擎 `ollama`
-5. 点击“刷新模型”
-6. 选择模型后保存
-
-默认 Ollama 地址：
+打包后的文件会输出到：
 
 ```text
-http://127.0.0.1:11434
+dist/WorkDayLogger.exe
 ```
-
-## OpenAI 配置
-
-打开应用设置，填入 OpenAI API Key 后即可生成更完整的 AI 日报。
-
-如果不配置 API Key，应用仍可生成本地统计摘要。
